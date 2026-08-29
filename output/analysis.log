@@ -1,0 +1,382 @@
+------------------------------------------------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:\Users\HP\Documents\digital-extension-impact-portfolio\output/analysis.log
+  log type:  text
+ opened on:  29 Aug 2026, 08:18:21
+
+. 
+. 
+. *******************************************************************************
+. * 1. CLEAN COHORT 2 BASELINE
+. *******************************************************************************
+. use "data/raw/baseline_cohort2_raw.dta", clear
+
+. isid farmer_id
+
+. assert _N == 1200
+
+. 
+. replace phone_type = . if phone_type == 998
+(18 real changes made, 18 to missing)
+
+. generate byte female = (gender == 2) if inlist(gender, 1, 2)
+
+. generate byte brick_phone = inlist(phone_type, 1, 2) if !missing(phone_type)
+(18 missing values generated)
+
+. 
+. local costs cost_seed cost_fertilizer cost_pesticide cost_labor             ///
+>     cost_irrigation_rent cost_irrigation_purchase cost_tractor_rent         ///
+>     cost_tractor_purchase cost_other
+
+. 
+. capture drop rice_cost_total
+
+. egen double rice_cost_total = rowtotal(`costs')
+
+. 
+. /*local costs cost_seed cost_fertilizer cost_pesticide cost_labor             ///
+>     cost_irrigation_rent cost_irrigation_purchase cost_tractor_rent         ///
+>     cost_tractor_purchase cost_other
+> egen double rice_cost_total = rowtotal(`costs')
+> */
+. 
+. label define yesno 0 "No" 1 "Yes", replace
+
+. label values female brick_phone yesno
+
+. label variable female "Female respondent"
+
+. label variable brick_phone "General or feature phone"
+
+. label variable rice_cost_total "Total rice-production spending"
+
+. save "data/processed/baseline_cohort2_clean.dta", replace
+(note: file data/processed/baseline_cohort2_clean.dta not found)
+file data/processed/baseline_cohort2_clean.dta saved
+
+. 
+. *******************************************************************************
+. * 2. PREPARE COHORT 1 ENDLINE
+. *******************************************************************************
+. use "data/raw/endline_cohort1_raw.dta", clear
+
+. isid farmer_id
+
+. assert _N == 800
+
+. label define yesno 0 "No" 1 "Yes", replace
+
+. replace fertilizer_type = lower(strtrim(fertilizer_type))
+(0 real changes made)
+
+. 
+. foreach f in dap npk urea {
+  2.     generate byte used_`f' = .
+  3.     replace used_`f' = 0 if fertilizer_use == 0
+  4.     replace used_`f' = (fertilizer_type == "`f'") if ///
+>         fertilizer_use == 1 & fertilizer_type != ""
+  5.     label variable used_`f' "Applied `f' fertilizer"
+  6.     label values used_`f' yesno
+  7. }
+(800 missing values generated)
+(167 real changes made)
+(513 real changes made)
+(800 missing values generated)
+(167 real changes made)
+(513 real changes made)
+(800 missing values generated)
+(167 real changes made)
+(513 real changes made)
+
+. 
+. generate double yield_reported = harvest_kg / plot_area_endline ///
+>     if !missing(harvest_kg, plot_area_endline) & plot_area_endline > 0
+(120 missing values generated)
+
+. label variable yield_reported "Rice yield (kg/ha, reported area)"
+
+. save "data/processed/endline_cohort1_clean.dta", replace
+(note: file data/processed/endline_cohort1_clean.dta not found)
+file data/processed/endline_cohort1_clean.dta saved
+
+. 
+. *******************************************************************************
+. * 3. APPEND BASELINES AND MERGE OUTCOMES
+. *******************************************************************************
+. use "data/raw/baseline_cohort1_clean.dta", clear
+
+. local basevars farmer_id cohort treatment rand_strata district_id female     ///
+>     age_years brick_phone can_read hh_income rice_cost_total                 ///
+>     plot_area_reported plot_area_gps
+
+. keep `basevars'
+
+. append using "data/processed/baseline_cohort2_clean.dta", keep(`basevars')
+
+. isid farmer_id
+
+. assert _N == 2000
+
+. 
+. merge 1:1 farmer_id using "data/processed/endline_cohort1_clean.dta"
+(label yesno already defined)
+
+    Result                           # of obs.
+    -----------------------------------------
+    not matched                         1,200
+        from master                     1,200  (_merge==1)
+        from using                          0  (_merge==2)
+
+    matched                               800  (_merge==3)
+    -----------------------------------------
+
+. assert _merge == 3 if cohort == 1
+
+. assert _merge == 1 if cohort == 2
+
+. drop _merge
+
+. 
+. merge 1:1 farmer_id using "data/raw/remote_sensing_fullsample.dta"
+
+    Result                           # of obs.
+    -----------------------------------------
+    not matched                             0
+    matched                             2,000  (_merge==3)
+    -----------------------------------------
+
+. assert _merge == 3
+
+. drop _merge
+
+. 
+. generate double yield_gps = harvest_kg / plot_area_gps ///
+>     if !missing(harvest_kg, plot_area_gps) & plot_area_gps > 0
+(1,320 missing values generated)
+
+. label variable yield_gps "Rice yield (kg/ha, GPS area)"
+
+. label define arm 0 "Control" 1 "Treatment", replace
+
+. label define cohortlbl 1 "Cohort 1" 2 "Cohort 2", replace
+
+. label values treatment arm
+
+. label values cohort cohortlbl
+
+. order farmer_id cohort treatment rand_strata district_id
+
+. compress
+  variable rand_strata was int now byte
+  variable hh_income was double now long
+  variable rice_cost_total was double now long
+  variable fertilizer_use was double now byte
+  (32,000 bytes saved)
+
+. save "data/processed/fullsample_analysis.dta", replace
+(note: file data/processed/fullsample_analysis.dta not found)
+file data/processed/fullsample_analysis.dta saved
+
+. 
+. *******************************************************************************
+. * 4. BASELINE BALANCE TABLE
+. *******************************************************************************
+. tempname BAL
+
+. postfile `BAL' str24 variable double(control_mean control_sd control_N      ///
+>     treatment_mean treatment_sd treatment_N difference p_value)            ///
+>     using "output/tables/balance_table.dta", replace
+(note: file output/tables/balance_table.dta not found)
+
+. 
+. foreach v in female age_years brick_phone can_read hh_income rice_cost_total {
+  2.     quietly summarize `v' if treatment == 0
+  3.     local cm = r(mean)
+  4.     local cs = r(sd)
+  5.     local cn = r(N)
+  6.     quietly summarize `v' if treatment == 1
+  7.     local tm = r(mean)
+  8.     local ts = r(sd)
+  9.     local tn = r(N)
+ 10.     quietly regress `v' treatment, vce(robust)
+ 11.     local d = _b[treatment]
+ 12.     local p = 2*ttail(e(df_r), abs(_b[treatment]/_se[treatment]))
+ 13.     post `BAL' ("`v'") (`cm') (`cs') (`cn') (`tm') (`ts') (`tn') (`d') (`p')
+ 14. }
+
+. postclose `BAL'
+
+. preserve
+
+. use "output/tables/balance_table.dta", clear
+
+. export delimited using "output/tables/balance_table.csv", replace
+(note: file output/tables/balance_table.csv not found)
+file output/tables/balance_table.csv saved
+
+. restore
+
+. 
+. *******************************************************************************
+. * 5. OUTCOME DISTRIBUTION
+. *******************************************************************************
+. quietly summarize yield_reported, detail
+
+. local p1 = r(p1)
+
+. local p99 = r(p99)
+
+. twoway                                                               ///
+>     (kdensity yield_reported if treatment == 0 &                     ///
+>         inrange(yield_reported, `p1', `p99'), lcolor(navy))           ///
+>     (kdensity yield_reported if treatment == 1 &                     ///
+>         inrange(yield_reported, `p1', `p99'), lcolor(maroon)          ///
+>         lpattern(dash)),                                              ///
+>     title("Synthetic endline yield distribution")                    ///
+>     subtitle("Display restricted to p1-p99")                         ///
+>     xtitle("Rice yield (kg/ha)") ytitle("Kernel density")            ///
+>     legend(order(1 "Control" 2 "Treatment") rows(1))                ///
+>     graphregion(color(white))
+
+. graph export "output/figures/yield_distribution.png", width(1800) replace
+(file output/figures/yield_distribution.png written in PNG format)
+
+. 
+. *******************************************************************************
+. * 6. INTENTION-TO-TREAT REGRESSIONS
+. *******************************************************************************
+. tempname REG
+
+. postfile `REG' str20 outcome double(effect robust_se p_value N r_squared)  ///
+>     using "output/tables/regression_table.dta", replace
+(note: file output/tables/regression_table.dta not found)
+
+. foreach y in yield_gps yield_reported vegetation_index {
+  2.     quietly areg `y' treatment, absorb(rand_strata) vce(robust)
+  3.     local b = _b[treatment]
+  4.     local s = _se[treatment]
+  5.     local p = 2*ttail(e(df_r), abs(`b'/`s'))
+  6.     post `REG' ("`y'") (`b') (`s') (`p') (e(N)) (e(r2))
+  7. }
+
+. postclose `REG'
+
+. preserve
+
+. use "output/tables/regression_table.dta", clear
+
+. export delimited using "output/tables/regression_table.csv", replace
+(note: file output/tables/regression_table.csv not found)
+file output/tables/regression_table.csv saved
+
+. restore
+
+. 
+. *******************************************************************************
+. * 7. REPRODUCIBLE FOLLOW-UP SAMPLE AND FORM ALLOCATION
+. *******************************************************************************
+. * Six districts x two cohorts x two treatment arms x ten farmers = 240.
+. set seed 260827
+
+. generate double sample_random = runiform()
+
+. bysort district_id cohort treatment (sample_random farmer_id): ///
+>     generate int sample_rank = _n
+
+. generate byte followup_selected = sample_rank <= 10
+
+. count if followup_selected
+  240
+
+. assert r(N) == 240
+
+. table district_id cohort treatment if followup_selected, contents(freq)
+
+----------------------------------------------------
+          |           treatment and cohort          
+district_ | ----- Control ----    ---- Treatment ---
+id        | Cohort 1  Cohort 2    Cohort 1  Cohort 2
+----------+-----------------------------------------
+        1 |       10        10          10        10
+        2 |       10        10          10        10
+        3 |       10        10          10        10
+        4 |       10        10          10        10
+        5 |       10        10          10        10
+        6 |       10        10          10        10
+----------------------------------------------------
+
+. 
+. * Allocate 60 farmers to each form within each cohort.
+. set seed 260828
+
+. generate double form_random = runiform() if followup_selected
+(1,760 missing values generated)
+
+. bysort cohort (followup_selected form_random farmer_id): generate int form_rank = ///
+>     sum(followup_selected)
+
+. generate byte survey_form = .
+(2,000 missing values generated)
+
+. replace survey_form = 1 if followup_selected & form_rank <= 60
+(120 real changes made)
+
+. replace survey_form = 2 if followup_selected & form_rank > 60
+(120 real changes made)
+
+. label define formlbl 1 "Form A" 2 "Form B", replace
+
+. label values survey_form formlbl
+
+. tabulate survey_form cohort
+
+survey_for |        cohort
+         m |  Cohort 1   Cohort 2 |     Total
+-----------+----------------------+----------
+    Form A |        60         60 |       120 
+    Form B |        60         60 |       120 
+-----------+----------------------+----------
+     Total |       120        120 |       240 
+
+. 
+. by cohort: egen int formA_n = total(survey_form == 1)
+
+. by cohort: egen int formB_n = total(survey_form == 2)
+
+. assert formA_n == 60 & formB_n == 60
+
+. drop formA_n formB_n sample_random sample_rank form_random form_rank
+
+. 
+. preserve
+
+. keep if followup_selected
+(1,760 observations deleted)
+
+. sort district_id cohort treatment survey_form farmer_id
+
+. save "data/processed/followup_sample_240.dta", replace
+(note: file data/processed/followup_sample_240.dta not found)
+file data/processed/followup_sample_240.dta saved
+
+. export delimited using "data/processed/followup_sample_240.csv", replace
+(note: file data/processed/followup_sample_240.csv not found)
+file data/processed/followup_sample_240.csv saved
+
+. restore
+
+. 
+. save "data/processed/fullsample_with_followup_flags.dta", replace
+(note: file data/processed/fullsample_with_followup_flags.dta not found)
+file data/processed/fullsample_with_followup_flags.dta saved
+
+. display as result "Workflow completed successfully; all assertions passed."
+Workflow completed successfully; all assertions passed.
+
+. log close
+      name:  <unnamed>
+       log:  C:\Users\HP\Documents\digital-extension-impact-portfolio\output/analysis.log
+  log type:  text
+ closed on:  29 Aug 2026, 08:18:34
+------------------------------------------------------------------------------------------------------------------------
